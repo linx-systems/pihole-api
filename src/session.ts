@@ -50,6 +50,8 @@ export class SessionManager {
   private state: SessionState | null = null;
   private password: string | null = null;
   private refreshPromise: Promise<boolean> | null = null;
+  /** Session lifetime in ms; Pi-hole extends it on every authenticated request */
+  private validityMs = 300000;
 
   constructor(http: HttpClient, config: Partial<SessionConfig> = {}) {
     this.http = http;
@@ -65,7 +67,7 @@ export class SessionManager {
       this.state = {
         sid: config.sid,
         csrf: config.csrf,
-        expiresAt: Date.now() + 300000, // Assume 5 minutes
+        expiresAt: Date.now() + this.validityMs, // Assume 5 minutes
         totpRequired: false,
         passwordless: false,
       };
@@ -126,16 +128,45 @@ export class SessionManager {
       return true;
     }
 
-    // Refresh in progress
+    return this.runExclusive(async () => {
+      const previous = this.state;
+      if (await this.authenticate()) {
+        return true;
+      }
+      // An early refresh failed (e.g. TOTP needed): keep using the old
+      // session until it actually expires.
+      if (previous?.sid && Date.now() < previous.expiresAt) {
+        this.state = previous;
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * Run an authentication attempt, sharing it with concurrent callers so
+   * that parallel requests do not each create their own Pi-hole session.
+   */
+  private runExclusive(fn: () => Promise<boolean>): Promise<boolean> {
     if (this.refreshPromise) {
       return this.refreshPromise;
     }
+    const promise = fn().finally(() => {
+      if (this.refreshPromise === promise) {
+        this.refreshPromise = null;
+      }
+    });
+    this.refreshPromise = promise;
+    return promise;
+  }
 
-    // Need to authenticate
-    this.refreshPromise = this.authenticate();
-    const result = await this.refreshPromise;
-    this.refreshPromise = null;
-    return result;
+  /**
+   * Record a successful authenticated request. Pi-hole extends a session's
+   * validity on every request, so the local expiry moves forward too.
+   */
+  touch(): void {
+    if (!this.state || this.state.passwordless || !this.state.sid) return;
+    this.state.expiresAt = Date.now() + this.validityMs;
   }
 
   /**
@@ -217,8 +248,10 @@ export class SessionManager {
    * Handle 401 response by re-authenticating.
    */
   async handleUnauthorized(): Promise<boolean> {
-    this.state = null;
-    return this.authenticate();
+    return this.runExclusive(() => {
+      this.state = null;
+      return this.authenticate();
+    });
   }
 
   /** Whether a password was configured */
@@ -241,6 +274,9 @@ export class SessionManager {
    */
   private updateSession(session: Session): void {
     const isPasswordless = session.sid === null || session.validity === -1;
+    if (!isPasswordless && session.validity > 0) {
+      this.validityMs = session.validity * 1000;
+    }
     this.state = {
       sid: session.sid,
       csrf: session.csrf ?? "",

@@ -28,6 +28,20 @@ export interface HttpRequestOptions {
   noRetry?: boolean;
 }
 
+/** Options for a request with a raw (non-JSON) body or response */
+export interface RawRequestOptions {
+  /** Request method */
+  method: HttpRequestOptions["method"];
+  /** URL path (will be appended to baseUrl) */
+  path: string;
+  /** Raw request body (e.g. FormData); sent as is */
+  body?: BodyInit;
+  /** Additional headers */
+  headers?: Record<string, string>;
+  /** Request timeout in ms */
+  timeout?: number;
+}
+
 /** HTTP client configuration */
 export interface HttpConfig {
   /** Base URL for requests */
@@ -94,7 +108,13 @@ export class HttpClient {
     }
 
     const timeout = options.timeout ?? this.config.timeout;
-    const maxAttempts = options.noRetry ? 1 : this.config.maxRetries + 1;
+    // POST and PATCH are not idempotent: a request that timed out may still
+    // have been applied, so never send it twice automatically.
+    const retryable =
+      !options.noRetry &&
+      options.method !== "POST" &&
+      options.method !== "PATCH";
+    const maxAttempts = retryable ? this.config.maxRetries + 1 : 1;
 
     let lastError: PiholeError | null = null;
 
@@ -136,31 +156,78 @@ export class HttpClient {
     authHeaders?: Record<string, string>,
     timeout: number = this.config.timeout,
   ): Promise<Result<T, PiholeError>> {
-    const url = `${this.config.baseUrl}${options.path}`;
+    return this.send(
+      options.method,
+      options.path,
+      {
+        "Content-Type": "application/json",
+        ...authHeaders,
+        ...options.headers,
+      },
+      options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      timeout,
+      (response) => this.handleResponse<T>(response),
+    );
+  }
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      ...authHeaders,
-      ...options.headers,
-    };
+  /**
+   * Make a single request with a non-JSON body or response
+   * (e.g. multipart upload or binary download). Not retried.
+   * The timeout also covers reading the response in `read`.
+   */
+  async requestRaw<T>(
+    options: RawRequestOptions,
+    read: (response: Response) => Promise<T>,
+    authHeaders?: Record<string, string>,
+  ): Promise<Result<T, PiholeError>> {
+    if (!this.config.baseUrl) {
+      return err(
+        createError(PiholeErrorCode.BadRequest, "Base URL not configured", 0),
+      );
+    }
 
+    return this.send(
+      options.method,
+      options.path,
+      { ...authHeaders, ...options.headers },
+      options.body,
+      options.timeout ?? this.config.timeout,
+      async (response) => {
+        if (!response.ok) {
+          return err(await this.parseErrorResponse(response));
+        }
+        return ok(await read(response));
+      },
+    );
+  }
+
+  /**
+   * Send one request. The timeout runs until `handle` has finished,
+   * so it also covers reading the response body.
+   */
+  private async send<T>(
+    method: HttpRequestOptions["method"],
+    path: string,
+    headers: Record<string, string>,
+    body: BodyInit | undefined,
+    timeout: number,
+    handle: (response: Response) => Promise<Result<T, PiholeError>>,
+  ): Promise<Result<T, PiholeError>> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
     try {
-      const response = await fetch(url, {
-        method: options.method,
+      const response = await fetch(`${this.config.baseUrl}${path}`, {
+        method,
         headers,
-        body: options.body ? JSON.stringify(options.body) : undefined,
+        body,
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
-
-      return this.handleResponse<T>(response);
+      return await handle(response);
     } catch (error) {
-      clearTimeout(timeoutId);
       return err(this.handleFetchError(error));
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -184,7 +251,10 @@ export class HttpClient {
     try {
       const data = await response.json();
       return ok(data as T);
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        return err(this.handleFetchError(error));
+      }
       return err(
         createError(
           PiholeErrorCode.ParseError,
@@ -250,7 +320,9 @@ export class HttpClient {
           PiholeErrorCode.CertificateError,
           "SSL certificate error",
           0,
-          { hint: "Accept the certificate in your browser first" },
+          {
+            hint: "The server certificate is not trusted. In a browser, accept the certificate first; in Node.js, use a trusted certificate or plain HTTP.",
+          },
         );
       }
 

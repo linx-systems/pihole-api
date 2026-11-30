@@ -3,7 +3,7 @@
  */
 
 import type { PiholeError } from "../errors.js";
-import type { HttpClient } from "../http.js";
+import type { RequestClient } from "../authenticated-http.js";
 import type { Result } from "../result.js";
 import type { SessionManager } from "../session.js";
 import type {
@@ -20,15 +20,19 @@ import type {
  * Authentication endpoint methods.
  */
 export class AuthEndpoints {
+  /**
+   * @param http Session-handling client for endpoints that need a login
+   * @param session Session manager of the client
+   * @param getAuthHeaders Current session headers
+   * @param publicHttp Plain client for login, logout and status checks,
+   *   which must not trigger an automatic login themselves (default: `http`)
+   */
   constructor(
-    private http: HttpClient,
-    _session: SessionManager,
+    private http: RequestClient,
+    private session: SessionManager,
     private getAuthHeaders: () => Record<string, string> | undefined,
-  ) {
-    // Session manager is passed but not used directly here;
-    // auth endpoints use HTTP client directly
-    void _session;
-  }
+    private publicHttp: RequestClient = http,
+  ) {}
 
   /**
    * Login with password.
@@ -44,7 +48,7 @@ export class AuthEndpoints {
       body.totp = options.totp;
     }
 
-    return this.http.request<AuthResponse>({
+    return this.publicHttp.request<AuthResponse>({
       method: "POST",
       path: "/api/auth",
       body,
@@ -56,7 +60,7 @@ export class AuthEndpoints {
    * Logout and invalidate current session.
    */
   async logout(): Promise<Result<void, PiholeError>> {
-    return this.http.request<void>(
+    const result = await this.publicHttp.request<void>(
       {
         method: "DELETE",
         path: "/api/auth",
@@ -64,13 +68,15 @@ export class AuthEndpoints {
       },
       this.getAuthHeaders(),
     );
+    this.session.clear();
+    return result;
   }
 
   /**
    * Check current authentication status.
    */
   async check(): Promise<Result<AuthStatus, PiholeError>> {
-    return this.http.request<AuthStatus>(
+    return this.publicHttp.request<AuthStatus>(
       {
         method: "GET",
         path: "/api/auth",

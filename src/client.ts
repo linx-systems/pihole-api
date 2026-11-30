@@ -19,6 +19,7 @@ import { PaddEndpoints } from "./endpoints/padd.js";
 import { QueriesEndpoints } from "./endpoints/queries.js";
 import { StatsEndpoints } from "./endpoints/stats.js";
 import { TeleporterEndpoints } from "./endpoints/teleporter.js";
+import { AuthenticatedHttpClient } from "./authenticated-http.js";
 import { type PiholeError, PiholeErrorCode, createError } from "./errors.js";
 import { type HttpConfig, HttpClient } from "./http.js";
 import { type Result, err } from "./result.js";
@@ -72,6 +73,7 @@ export interface PiholeClientConfig {
  */
 export class PiholeClient {
   private http: HttpClient;
+  private authedHttp: AuthenticatedHttpClient;
   private session: SessionManager;
 
   /** Authentication endpoints */
@@ -146,27 +148,29 @@ export class PiholeClient {
       refreshThreshold: config.refreshThreshold ?? 60,
     });
 
-    // Helper to get auth headers with auto-session handling
+    // Endpoint calls log in, refresh and re-authenticate on their own
+    this.authedHttp = new AuthenticatedHttpClient(this.http, this.session);
+    const http = this.authedHttp;
     const getAuthHeaders = () => this.session.getAuthHeaders();
 
     // Initialize all endpoint groups
-    this.auth = new AuthEndpoints(this.http, this.session, getAuthHeaders);
-    this.dns = new DnsEndpoints(this.http, getAuthHeaders);
-    this.stats = new StatsEndpoints(this.http, getAuthHeaders);
-    this.queries = new QueriesEndpoints(this.http, getAuthHeaders);
-    this.history = new HistoryEndpoints(this.http, getAuthHeaders);
-    this.domains = new DomainsEndpoints(this.http, getAuthHeaders);
-    this.groups = new GroupsEndpoints(this.http, getAuthHeaders);
-    this.clients = new ClientsEndpoints(this.http, getAuthHeaders);
-    this.lists = new ListsEndpoints(this.http, getAuthHeaders);
-    this.dhcp = new DhcpEndpoints(this.http, getAuthHeaders);
-    this.config = new ConfigEndpoints(this.http, getAuthHeaders);
-    this.info = new InfoEndpoints(this.http, getAuthHeaders);
-    this.network = new NetworkEndpoints(this.http, getAuthHeaders);
-    this.actions = new ActionsEndpoints(this.http, getAuthHeaders);
-    this.logs = new LogsEndpoints(this.http, getAuthHeaders);
-    this.teleporter = new TeleporterEndpoints(this.http, getAuthHeaders);
-    this.padd = new PaddEndpoints(this.http, getAuthHeaders);
+    this.auth = new AuthEndpoints(http, this.session, getAuthHeaders, this.http);
+    this.dns = new DnsEndpoints(http, getAuthHeaders);
+    this.stats = new StatsEndpoints(http, getAuthHeaders);
+    this.queries = new QueriesEndpoints(http, getAuthHeaders);
+    this.history = new HistoryEndpoints(http, getAuthHeaders);
+    this.domains = new DomainsEndpoints(http, getAuthHeaders);
+    this.groups = new GroupsEndpoints(http, getAuthHeaders);
+    this.clients = new ClientsEndpoints(http, getAuthHeaders);
+    this.lists = new ListsEndpoints(http, getAuthHeaders);
+    this.dhcp = new DhcpEndpoints(http, getAuthHeaders);
+    this.config = new ConfigEndpoints(http, getAuthHeaders);
+    this.info = new InfoEndpoints(http, getAuthHeaders);
+    this.network = new NetworkEndpoints(http, getAuthHeaders);
+    this.actions = new ActionsEndpoints(http, getAuthHeaders);
+    this.logs = new LogsEndpoints(http, getAuthHeaders);
+    this.teleporter = new TeleporterEndpoints(http, getAuthHeaders);
+    this.padd = new PaddEndpoints(http, getAuthHeaders);
   }
 
   /**
@@ -269,45 +273,17 @@ export class PiholeClient {
     path: string,
     body?: unknown,
   ): Promise<Result<T, PiholeError>> {
-    // Ensure we have a valid session
-    const hasSession = await this.session.ensureSession();
-    if (!hasSession) {
-      return err(
-        createError(PiholeErrorCode.Unauthorized, "Not authenticated", 401),
-      );
-    }
-
-    // Make request with auth headers
-    const result = await this.http.request<T>(
-      { method, path, body },
-      this.session.getAuthHeaders(),
-    );
-
-    // Handle 401 by re-authenticating
-    if (!result.ok && result.error.status === 401) {
-      const reauthed = await this.session.handleUnauthorized();
-      if (reauthed) {
-        return this.http.request<T>(
-          { method, path, body },
-          this.session.getAuthHeaders(),
-        );
-      }
-    }
-
-    return result;
+    return this.authedHttp.request<T>({ method, path, body });
   }
 
   /**
    * Get list of available API endpoints.
    */
   async getEndpoints(): Promise<Result<EndpointsResponse, PiholeError>> {
-    return this.http.request<EndpointsResponse>(
-      {
-        method: "GET",
-        path: "/api/endpoints",
-      },
-      this.session.getAuthHeaders(),
-    );
+    return this.authedHttp.request<EndpointsResponse>({
+      method: "GET",
+      path: "/api/endpoints",
+    });
   }
 }
 

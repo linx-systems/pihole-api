@@ -2,8 +2,8 @@
  * Teleporter endpoints.
  */
 
-import { PiholeErrorCode, type PiholeError } from "../errors.js";
-import type { HttpClient } from "../http.js";
+import type { PiholeError } from "../errors.js";
+import type { RequestClient } from "../authenticated-http.js";
 import type { Result } from "../result.js";
 import type {
   TeleporterExport,
@@ -15,7 +15,7 @@ import type {
  */
 export class TeleporterEndpoints {
   constructor(
-    private http: HttpClient,
+    private http: RequestClient,
     private getAuthHeaders: () => Record<string, string> | undefined,
   ) {}
 
@@ -24,49 +24,18 @@ export class TeleporterEndpoints {
    * Returns the backup as binary data.
    */
   async export(): Promise<Result<TeleporterExport, PiholeError>> {
-    // This endpoint returns a binary file, so we need special handling
-    const baseUrl = this.http.getBaseUrl();
-    const authHeaders = this.getAuthHeaders();
-
-    try {
-      const response = await fetch(`${baseUrl}/api/teleporter`, {
-        method: "GET",
-        headers: {
-          ...authHeaders,
-        },
-      });
-
-      if (!response.ok) {
-        return {
-          ok: false,
-          error: {
-            code: PiholeErrorCode.Unknown,
-            message: `HTTP ${response.status}`,
-            status: response.status,
-          },
-        };
-      }
-
-      const data = await response.arrayBuffer();
-      const contentDisposition = response.headers.get("Content-Disposition");
-      const filename =
-        contentDisposition?.match(/filename="?([^"]+)"?/)?.[1] ??
-        `pihole-teleporter-${Date.now()}.tar.gz`;
-
-      return {
-        ok: true,
-        data: { data, filename },
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        error: {
-          code: PiholeErrorCode.NetworkError,
-          message: error instanceof Error ? error.message : "Unknown error",
-          status: 0,
-        },
-      };
-    }
+    return this.http.requestRaw(
+      { method: "GET", path: "/api/teleporter" },
+      async (response) => {
+        const data = await response.arrayBuffer();
+        const contentDisposition = response.headers.get("Content-Disposition");
+        const filename =
+          contentDisposition?.match(/filename="?([^"]+)"?/)?.[1] ??
+          `pihole-teleporter-${Date.now()}.tar.gz`;
+        return { data, filename };
+      },
+      this.getAuthHeaders(),
+    );
   }
 
   /**
@@ -78,59 +47,17 @@ export class TeleporterEndpoints {
     data: ArrayBuffer,
     options?: TeleporterImportOptions,
   ): Promise<Result<void, PiholeError>> {
-    // This endpoint expects multipart/form-data
-    const baseUrl = this.http.getBaseUrl();
-    const authHeaders = this.getAuthHeaders();
-
-    try {
-      const formData = new FormData();
-      formData.append("file", new Blob([data]), "backup.tar.gz");
-      if (options?.overwrite) {
-        formData.append("overwrite", "true");
-      }
-
-      const response = await fetch(`${baseUrl}/api/teleporter`, {
-        method: "POST",
-        headers: {
-          ...authHeaders,
-          // Don't set Content-Type - browser will set it with boundary
-        },
-        body: formData,
-      });
-
-      if (!response.ok) {
-        let errorMessage = `HTTP ${response.status}`;
-        try {
-          const errorData = (await response.json()) as {
-            error?: { message?: string };
-          };
-          if (errorData.error?.message) {
-            errorMessage = errorData.error.message;
-          }
-        } catch {
-          // Ignore parse errors
-        }
-
-        return {
-          ok: false,
-          error: {
-            code: PiholeErrorCode.Unknown,
-            message: errorMessage,
-            status: response.status,
-          },
-        };
-      }
-
-      return { ok: true, data: undefined };
-    } catch (error) {
-      return {
-        ok: false,
-        error: {
-          code: PiholeErrorCode.NetworkError,
-          message: error instanceof Error ? error.message : "Unknown error",
-          status: 0,
-        },
-      };
+    const formData = new FormData();
+    formData.append("file", new Blob([data]), "backup.tar.gz");
+    if (options?.overwrite) {
+      formData.append("overwrite", "true");
     }
+
+    // No Content-Type header: fetch sets it with the multipart boundary
+    return this.http.requestRaw(
+      { method: "POST", path: "/api/teleporter", body: formData },
+      async () => undefined,
+      this.getAuthHeaders(),
+    );
   }
 }

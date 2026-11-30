@@ -10,8 +10,8 @@ Type-safe TypeScript client for the Pi-hole v6 REST API.
 - Complete coverage of Pi-hole v6 API (~80 endpoints)
 - Type-safe with full TypeScript support
 - Result type for explicit error handling (no exceptions)
-- Automatic session management with auto-refresh
-- Retry with exponential backoff
+- Automatic login on the first call, session refresh and re-login after a 401
+- Retry with exponential backoff (GET, PUT and DELETE only; POST and PATCH are never sent twice)
 - Zero runtime dependencies
 - Works in Node.js 18+ and browsers
 
