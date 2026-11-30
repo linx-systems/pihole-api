@@ -54,7 +54,9 @@ export {
 
 // ===== HTTP Layer =====
 export { HttpClient } from "./http.js";
-export type { HttpConfig, HttpRequestOptions } from "./http.js";
+export type { HttpConfig, HttpRequestOptions, RawRequestOptions } from "./http.js";
+export { AuthenticatedHttpClient } from "./authenticated-http.js";
+export type { RequestClient } from "./authenticated-http.js";
 
 // ===== Session Manager =====
 export { SessionManager } from "./session.js";

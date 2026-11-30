@@ -3,7 +3,7 @@
  */
 
 import type { PiholeError } from "../errors.js";
-import type { HttpClient } from "../http.js";
+import type { RequestClient } from "../authenticated-http.js";
 import type { Result } from "../result.js";
 import type {
   ClientHistoryResponse,
@@ -29,7 +29,7 @@ export class HistoryEndpoints {
   readonly database: DatabaseHistoryEndpoints;
 
   constructor(
-    private http: HttpClient,
+    private http: RequestClient,
     private getAuthHeaders: () => Record<string, string> | undefined,
   ) {
     this.database = new DatabaseHistoryEndpoints(http, getAuthHeaders);
@@ -96,7 +96,7 @@ export class HistoryEndpoints {
  */
 export class DatabaseHistoryEndpoints {
   constructor(
-    private http: HttpClient,
+    private http: RequestClient,
     private getAuthHeaders: () => Record<string, string> | undefined,
   ) {}
 

@@ -3,7 +3,7 @@
  */
 
 import type { PiholeError } from "../errors.js";
-import type { HttpClient } from "../http.js";
+import type { RequestClient } from "../authenticated-http.js";
 import type { Result } from "../result.js";
 import type { DhcpLease, DhcpLeasesResponse } from "../types/dhcp.js";
 
@@ -12,7 +12,7 @@ import type { DhcpLease, DhcpLeasesResponse } from "../types/dhcp.js";
  */
 export class DhcpEndpoints {
   constructor(
-    private http: HttpClient,
+    private http: RequestClient,
     private getAuthHeaders: () => Record<string, string> | undefined,
   ) {}
 

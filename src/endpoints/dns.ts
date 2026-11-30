@@ -3,7 +3,7 @@
  */
 
 import type { PiholeError } from "../errors.js";
-import type { HttpClient } from "../http.js";
+import type { RequestClient } from "../authenticated-http.js";
 import type { Result } from "../result.js";
 import type { BlockingOptions, BlockingStatus } from "../types/dns.js";
 
@@ -12,7 +12,7 @@ import type { BlockingOptions, BlockingStatus } from "../types/dns.js";
  */
 export class DnsEndpoints {
   constructor(
-    private http: HttpClient,
+    private http: RequestClient,
     private getAuthHeaders: () => Record<string, string> | undefined,
   ) {}
 
